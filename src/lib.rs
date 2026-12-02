@@ -199,6 +199,15 @@ pub struct Tiles3dConfig {
     /// to latch near the 4 GiB linear-memory wall, where another decode spike
     /// would trap the module.
     pub halt_new_loads: bool,
+    /// Cesium-style skip levels: number of intermediate LOD levels to skip
+    /// when refining. `0` = classic one-level-at-a-time (default). Values
+    /// > 0 make the cut coarser so fewer intermediate tiles are requested.
+    /// Full parent-fallback skip is planned; this is the safe first knob.
+    pub skip_levels: u32,
+    /// When true, siblings of the current render cut are queued as Preload
+    /// (Cesium `preloadSiblings`). Helps panning feel smoother at the cost of
+    /// extra background fetches. Default `false`.
+    pub preload_siblings: bool,
 }
 
 /// SSE-threshold inflation for the memory-pressure valve: 1.0 under budget,
@@ -250,6 +259,8 @@ impl Default for Tiles3dConfig {
             memory_budget_bytes: 0,
             external_pressure: 1.0,
             halt_new_loads: false,
+            skip_levels: 0,
+            preload_siblings: false,
         }
     }
 }
@@ -2504,9 +2515,12 @@ fn drive_tiles3d(
             // budget, or on a ground-context set, everything coarsens.
             sse_threshold_px: set.sse_threshold_px.unwrap_or(config.sse_threshold_px)
                 * pressure
-                * sse_mult,
+                * sse_mult
+                * (1.0 + config.skip_levels as f64 * 0.5),
             detail_falloff_m,
             cam_height_m,
+            skip_levels: config.skip_levels,
+            preload_siblings: config.preload_siblings,
         };
 
         // Content readiness as the traversal sees it.

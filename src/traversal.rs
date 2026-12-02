@@ -390,6 +390,15 @@ pub struct SelectParams {
     /// coarsens the view (only reaching toward the horizon does). `0` for
     /// non-globe sets, where the falloff measures raw distance as before.
     pub cam_height_m: f64,
+    /// How many intermediate LOD levels to skip when refining (Cesium
+    /// `skipLevelOfDetail` analogue). `0` = classic one-level-at-a-time.
+    /// Values > 0 inflate the effective SSE threshold so the cut lands on
+    /// coarser tiles and loads fewer intermediate levels. Full skip-with-
+    /// parent-fallback is planned; this is the safe first knob.
+    pub skip_levels: u32,
+    /// When true, siblings of tiles in the current render cut are queued as
+    /// Preload (so panning doesn't wait for the next cut to start fetching).
+    pub preload_siblings: bool,
 }
 
 /// Screen-space error of a tile with geometric error `ge` at `dist` metres.
@@ -567,6 +576,32 @@ pub fn select<F: Fn(usize) -> bool>(
                 });
             }
             at = tree.nodes[p].parent;
+        }
+    }
+
+    // Preload siblings of the cut (Cesium preloadSiblings analogue).
+    // Only loadable, not-already-queued siblings; marked touched so they
+    // stay resident once they arrive. Low priority so the cut still wins.
+    if params.preload_siblings {
+        let render_set: std::collections::HashSet<usize> = sel.render.iter().copied().collect();
+        for &r in &sel.render {
+            if let Some(parent) = tree.nodes[r].parent {
+                for &sib in &tree.nodes[parent].children {
+                    if sib == r || render_set.contains(&sib) || queued[sib] {
+                        continue;
+                    }
+                    if ctx.content[sib].loadable() {
+                        queued[sib] = true;
+                        sel.touched[sib] = true;
+                        let dist = tree.nodes[sib].volume.distance_to(params.cam_pos);
+                        sel.loads.push(LoadRequest {
+                            tile: sib,
+                            priority: Priority::Preload,
+                            key: load_key(&ctx, sib, dist),
+                        });
+                    }
+                }
+            }
         }
     }
 
@@ -811,6 +846,8 @@ mod tests {
             // falloff has its own dedicated test below.
             detail_falloff_m: 0.0,
             cam_height_m: 0.0,
+            skip_levels: 0,
+            preload_siblings: false,
         }
     }
 
